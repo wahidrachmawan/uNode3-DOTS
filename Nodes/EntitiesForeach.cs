@@ -106,12 +106,18 @@ namespace MaxyGames.UNode.Nodes {
 					case DataKind.ReadOnlyComponent:
 					case DataKind.ReadOnlyEnableableComponent:
 						if(runOn != RunKind.Run) goto default;
+						if(data.type.type.IsSubclassOfRawGeneric(typeof(DynamicBuffer<>))) {
+							goto default;
+						}
 						vName = vName.CGAccess("ValueRO");
 						CG.RegisterPort(data.port, () => vName);
 						break;
 					case DataKind.ReadWriteComponent:
 					case DataKind.ReadWriteEnableableComponent:
 						if(runOn != RunKind.Run) goto default;
+						if(data.type.type.IsSubclassOfRawGeneric(typeof(DynamicBuffer<>))) {
+							goto default;
+						}
 						CG.RegisterPort(data.port, () => {
 							if(CG.generationState.contextState == CG.ContextState.Set) {
 								//Auto use the ValueRW for set
@@ -132,16 +138,17 @@ namespace MaxyGames.UNode.Nodes {
 		public override void CheckError(ErrorAnalyzer analyzer) {
 			base.CheckError(analyzer);
 			foreach(var data in datas) {
+				var t = data.type.type;
 				switch(data.kind) {
 					case DataKind.ReadOnlyComponent:
 					case DataKind.ReadWriteComponent:
-						if(data.type.type == null || data.type.type.HasImplementInterface(typeof(IComponentData)) == false) {
+						if(t == null || t.HasImplementInterface(typeof(IComponentData)) == false && t.IsSubclassOfRawGeneric(typeof(DynamicBuffer<>)) == false) {
 							analyzer.RegisterError(this, "Invalid or Unassigned type for query: " + data.port.name);
 						}
 						break;
 					case DataKind.ReadOnlyEnableableComponent:
 					case DataKind.ReadWriteEnableableComponent:
-						if(data.type.type == null || data.type.type.HasImplementInterface(typeof(IEnableableComponent)) == false) {
+						if(t == null || t.HasImplementInterface(typeof(IEnableableComponent)) == false) {
 							analyzer.RegisterError(this, "Invalid or Unassigned type for query: " + data.port.name);
 						}
 						break;
@@ -183,8 +190,14 @@ namespace MaxyGames.UNode.Nodes {
 							return itemType;
 						switch(item.kind) {
 							case DataKind.ReadOnlyComponent:
+								if(itemType.IsSubclassOfRawGeneric(typeof(DynamicBuffer<>))) {
+									return itemType;
+								}
 								return typeof(RefRO<>).MakeGenericType(itemType);
 							case DataKind.ReadWriteComponent:
+								if(itemType.IsSubclassOfRawGeneric(typeof(DynamicBuffer<>))) {
+									return itemType;
+								}
 								return typeof(RefRW<>).MakeGenericType(itemType);
 							case DataKind.ReadOnlyEnableableComponent:
 								return typeof(EnabledRefRO<>).MakeGenericType(itemType);
@@ -396,9 +409,15 @@ namespace MaxyGames.UNode.Nodes {
 						continue;
 					switch(data.kind) {
 						case DataKind.ReadOnlyComponent:
+							if(data.type.type.IsSubclassOfRawGeneric(typeof(DynamicBuffer<>))) {
+								goto default;
+							}
 							parameters.Add(new CG.MPData(variableNames[i], data.type, RefKind.In));
 							break;
 						case DataKind.ReadWriteComponent:
+							if(data.type.type.IsSubclassOfRawGeneric(typeof(DynamicBuffer<>))) {
+								goto default;
+							}
 							parameters.Add(new CG.MPData(variableNames[i], data.type, RefKind.Ref));
 							break;
 						case DataKind.ReadOnlyEnableableComponent:
@@ -406,6 +425,9 @@ namespace MaxyGames.UNode.Nodes {
 							break;
 						case DataKind.ReadWriteEnableableComponent:
 							parameters.Add(new CG.MPData(variableNames[i], typeof(EnabledRefRW<>).MakeGenericType(data.type)));
+							break;
+						default:
+							parameters.Add(new CG.MPData(variableNames[i], data.type));
 							break;
 					}
 				}

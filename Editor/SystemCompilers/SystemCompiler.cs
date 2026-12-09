@@ -45,26 +45,31 @@ namespace MaxyGames.UNode.Editors {
 					else {
 						path = Path.GetFullPath(dir) + Path.DirectorySeparatorChar + script.fileName + ".cs";
 					}
-					List<ScriptInformation> informations;
-					var generatedScript = script.ToScript(out informations, true);
-					using(StreamWriter sw = new StreamWriter(path)) {
-						if(informations != null) {
-							uNodeEditor.SavedData.RegisterGraphInfos(informations, script.graphOwner, path);
+					if(File.Exists(path)) {
+						List<ScriptInformation> informations;
+						var generatedScript = script.ToScript(out informations, true);
+						using(StreamWriter sw = new StreamWriter(path)) {
+							if(informations != null) {
+								uNodeEditor.SavedData.RegisterGraphInfos(informations, script.graphOwner, path);
+							}
+							sw.Write(GenerationUtility.ConvertLineEnding(generatedScript, Application.platform != RuntimePlatform.WindowsEditor));
+							sw.Close();
 						}
-						sw.Write(GenerationUtility.ConvertLineEnding(generatedScript, Application.platform != RuntimePlatform.WindowsEditor));
-						sw.Close();
 					}
 				}
 			}
 
 			public void OnPostprocessBuild(BuildReport report) {
-				// Clean up generated scripts after build
-				var buildScripts = Directory.GetFiles(OutputProjectDirectory, "*.cs", SearchOption.AllDirectories);
-				foreach(var script in buildScripts) {
-					try {
-						File.Delete(script);
-					} catch (Exception ex) {
-						Debug.LogError($"Failed to delete build script {script}: {ex.Message}");
+				if(Directory.Exists(OutputProjectDirectory)) {
+					// Clean up generated scripts after build
+					var buildScripts = Directory.GetFiles(OutputProjectDirectory, "*.cs", SearchOption.AllDirectories);
+					foreach(var script in buildScripts) {
+						try {
+							File.Delete(script);
+						}
+						catch(Exception ex) {
+							Debug.LogError($"Failed to delete build script {script}: {ex.Message}");
+						}
 					}
 				}
 			}
@@ -84,7 +89,8 @@ namespace MaxyGames.UNode.Editors {
 					try {
 						File.Delete(OutputPath + m_fileIndex + ".dll");
 						File.Delete(OutputPath + m_fileIndex + ".pdb");
-					} catch { }
+					}
+					catch { }
 				}
 
 				var path = OutputPath + ++m_fileIndex;
@@ -94,7 +100,7 @@ namespace MaxyGames.UNode.Editors {
 
 				builder.flags = AssemblyBuilderFlags.EditorAssembly;
 				builder.referencesOptions = ReferencesOptions.UseEngineModules;
-				
+
 				if(RoslynUtility.AssemblyCSharp != null) {
 					builder.additionalDefines = RoslynUtility.AssemblyCSharp.defines;
 					builder.additionalReferences = RoslynUtility.AssemblyCSharp.allReferences.Append(RoslynUtility.AssemblyCSharp.outputPath).ToArray();
@@ -128,8 +134,8 @@ namespace MaxyGames.UNode.Editors {
 					Debug.Log("Compiled to: " + OutputPath);
 
 					//if(Application.isPlaying)
-						HotReloadSystemManager.LoadCompiledAssembly();
-					
+					HotReloadSystemManager.LoadCompiledAssembly();
+
 					callback?.Invoke(true);
 
 					if(Application.isPlaying) {
@@ -208,7 +214,7 @@ namespace MaxyGames.UNode.Editors {
 
 									uNodeThreadUtility.Queue(() => {
 										//if(Application.isPlaying)
-											HotReloadSystemManager.LoadCompiledAssembly();
+										HotReloadSystemManager.LoadCompiledAssembly();
 
 										callback?.Invoke(true);
 
