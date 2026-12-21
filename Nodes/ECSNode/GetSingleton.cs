@@ -28,15 +28,8 @@ namespace MaxyGames.UNode.Nodes {
 		public override void OnGeneratorInitialize() {
 			base.OnGeneratorInitialize();
 			{
-				string code;
-				if(type.type.IsValueType) {
-					code = ECSGraphUtility.GetValueCode(this, "singleton_" + type.type.Name, type, mode => CG.Invoke(typeof(SystemAPI), nameof(SystemAPI.GetSingleton), new[] { type.type }), PortAccessibility.ReadOnly);
-				}
-				else {
-					code = ECSGraphUtility.GetValueCode(this, "singleton_" + type.type.Name, type, mode => 
-						CG.Access(typeof(SystemAPI), nameof(SystemAPI.ManagedAPI)).
-						CGInvoke(nameof(SystemAPI.GetSingleton), new[] { type.type }), PortAccessibility.ReadOnly);
-				}
+				string code = ECSGraphUtility.GetValueCode(this, "singleton_" + type.type.Name, type, mode => CG.Invoke(typeof(SystemAPI), nameof(SystemAPI.GetSingleton), new[] { type.type }), PortAccessibility.ReadOnly);
+
 				CG.RegisterUserObject<Func<string>>(() => {
 					return code;
 				}, ("code", this));
