@@ -13,6 +13,8 @@ namespace MaxyGames.UNode.Editors {
 	[InitializeOnLoad]
 	public static class HotReloadSystemManager {
 		public static List<string> ActiveSystemNames = new();
+		/// <summary>System types in the same order as <see cref="ActiveSystemNames"/>.</summary>
+		public static List<Type> ActiveSystemTypes = new();
 
 		static HotReloadSystemManager() {
 			EditorApplication.playModeStateChanged += state => {
@@ -149,6 +151,7 @@ namespace MaxyGames.UNode.Editors {
 		static void InitializeOnPlay() {
 			allActiveSystems.Clear();
 			ActiveSystemNames.Clear();
+			ActiveSystemTypes.Clear();
 
 			//TypeManager.Shutdown();
 			//TypeManager.Initialize();
@@ -188,6 +191,7 @@ namespace MaxyGames.UNode.Editors {
 			}
 			//var simulationGroup = world.GetOrCreateSystemManaged<SimulationSystemGroup>();
 			ActiveSystemNames.Clear();
+			ActiveSystemTypes.Clear();
 
 			var list = StaticListPool<Type>.Allocate();
 
@@ -206,6 +210,7 @@ namespace MaxyGames.UNode.Editors {
 						});
 
 						ActiveSystemNames.Add(type.FullName + " (ISystem)");
+						ActiveSystemTypes.Add(type);
 						list.Add(type);
 						//Debug.Log($"Injected ISystem: {type.FullName}");
 					}
@@ -221,6 +226,7 @@ namespace MaxyGames.UNode.Editors {
 						});
 
 						ActiveSystemNames.Add(type.FullName + " (SystemBase)");
+						ActiveSystemTypes.Add(type);
 						list.Add(type);
 						//Debug.Log($"Injected SystemBase: {type.FullName}");
 					}
@@ -292,6 +298,7 @@ namespace MaxyGames.UNode.Editors {
 			// Clear the list of active systems after uninjecting them.
 			allActiveSystems.Clear();
 			ActiveSystemNames.Clear();
+			ActiveSystemTypes.Clear();
 
 			//Sort the groups after removing systems to make sure the update order is correct.
 			initializationGroup?.SortSystems();

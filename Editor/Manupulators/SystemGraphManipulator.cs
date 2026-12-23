@@ -30,7 +30,12 @@ namespace MaxyGames.UNode.Editors {
 		}
 
 		private void Compile() {
-			SystemCompiler.GenerateAndCompileGraphs();
+			if(graph is UnityEngine.Object graphObject) {
+				SystemCompiler.GenerateAndCompileGraph(graphObject);
+			}
+			else {
+				SystemCompiler.GenerateAndCompileGraphs();
+			}
 		}
 	}
 

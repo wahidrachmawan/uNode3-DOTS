@@ -195,7 +195,7 @@ namespace MaxyGames.UNode.Editors {
 				EditorGUILayout.EndVertical();
 				if(Event.current.clickCount == 1 && Event.current.button == 0 && boxRect.Contains(Event.current.mousePosition)) {
 					GraphEditorUtility.SaveAllGraph();
-					SystemCompiler.GenerateAndCompileGraphs();
+					SystemCompiler.GenerateAndCompileGraph(asset);
 					Event.current.Use();
 				}
 			}
@@ -208,7 +208,7 @@ namespace MaxyGames.UNode.Editors {
 				EditorGUILayout.EndVertical();
 				if(Event.current.clickCount == 1 && Event.current.button == 0 && boxRect.Contains(Event.current.mousePosition)) {
 					GraphEditorUtility.SaveAllGraph();
-					SystemCompiler.GenerateAndCompileGraphs();
+					SystemCompiler.GenerateAndCompileGraph(asset);
 					Event.current.Use();
 				}
 			}

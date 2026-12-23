@@ -29,6 +29,57 @@ namespace MaxyGames.UNode.Editors {
 
 		internal static bool useAssemblyBuilder = false;
 
+		public static ECSSystemCompileState state { get; private set; } = ECSSystemCompileState.Idle;
+		public static ECSCompileResult lastResult { get; private set; }
+		public static event Action<ECSCompileResult> onCompileFinished;
+
+		const double CompileTimeoutSeconds = 120;
+
+		static int m_compileID;
+		static int m_compileSystemCount;
+		static System.Diagnostics.Stopwatch m_compileWatch;
+
+		/// <summary>Returns false when a compile is already running.</summary>
+		static bool BeginCompile(int systemCount) {
+			if(state == ECSSystemCompileState.Compiling) {
+				Debug.Log("ECS compile is already running.");
+				return false;
+			}
+			state = ECSSystemCompileState.Compiling;
+			m_compileID++;
+			m_compileSystemCount = systemCount;
+			m_compileWatch = System.Diagnostics.Stopwatch.StartNew();
+			EditorApplication.update += CheckCompileTimeout;
+			return true;
+		}
+
+		static void CheckCompileTimeout() {
+			if(m_compileWatch.Elapsed.TotalSeconds > CompileTimeoutSeconds) {
+				Debug.LogError("ECS compile timed out after " + CompileTimeoutSeconds + " seconds.");
+				FinishCompile(m_compileID, false, null, "Compile timed out.", null);
+			}
+		}
+
+		/// <summary>Must be called on the main thread. Ignores results from an older compile.</summary>
+		static void FinishCompile(int compileID, bool success, List<ECSCompileMessage> messages, string failureReason, Action<bool> callback) {
+			if(compileID != m_compileID) {
+				return;
+			}
+			EditorApplication.update -= CheckCompileTimeout;
+			var result = new ECSCompileResult() {
+				success = success,
+				title = failureReason,
+				systemCount = m_compileSystemCount,
+				durationSeconds = m_compileWatch.Elapsed.TotalSeconds,
+				finishedAt = DateTime.Now,
+				messages = messages != null ? messages.ToArray() : Array.Empty<ECSCompileMessage>(),
+			};
+			lastResult = result;
+			state = success ? ECSSystemCompileState.Succeeded : ECSSystemCompileState.Failed;
+			callback?.Invoke(success);
+			onCompileFinished?.Invoke(result);
+		}
+
 		internal class BuildProcessor : UnityEditor.Build.IPreprocessBuildWithReport, UnityEditor.Build.IPostprocessBuildWithReport {
 			public int callbackOrder => int.MinValue + 1000;
 
@@ -79,11 +130,196 @@ namespace MaxyGames.UNode.Editors {
 			var graphs = GraphEditorUtility.FindAllGraphAssets().Where(obj => {
 				return obj is IDOTSGraph;
 			}).ToArray();
+			GenerateAndCompile(graphs);
+		}
+
+		/// <summary>Generate and compile only the given DOTS graph.</summary>
+		public static void GenerateAndCompileGraph(UnityEngine.Object graph) {
+			if(graph == null || !(graph is IDOTSGraph)) {
+				Debug.LogError("Only DOTS graphs can be compiled with the ECS compiler.");
+				return;
+			}
+			if(!IsGeneratedBySystemCompiler(graph)) {
+				Debug.LogWarning($"Skip compile for '{AssetDatabase.GetAssetPath(graph)}': the graph has a manual .cs script.");
+				return;
+			}
+			GenerateAndCompile(new[] { graph });
+		}
+
+		static void GenerateAndCompile(UnityEngine.Object[] graphs) {
+			if(state == ECSSystemCompileState.Compiling) {
+				Debug.Log("ECS compile is already running.");
+				return;
+			}
+			if(graphs == null || graphs.Length == 0) {
+				Debug.LogWarning("No ECS graphs to compile.");
+				return;
+			}
 			var scripts = GenerationUtility.GenerateScriptForGraphs(graphs, "ECS_System");
-			CompileScripts(scripts.Select(s => GenerationUtility.GetGraphData(s.graphOwner).path).ToArray());
+			var generated = scripts
+				.Where(s => s != null && s.graphOwner != null && IsGeneratedBySystemCompiler(s.graphOwner))
+				.ToArray();
+			var map = BuildScriptGraphMap(generated);
+			var paths = generated
+				.Select(s => GenerationUtility.GetGraphData(s.graphOwner).path)
+				.Where(p => !string.IsNullOrEmpty(p) && File.Exists(p))
+				.Distinct()
+				.ToArray();
+			if(paths.Length == 0) {
+				Debug.LogWarning("The ECS compiler generated no script to compile.");
+				return;
+			}
+			CompileScripts(paths, graphs.Length, map, null);
+		}
+
+		/// <summary>Same check as GenerationUtility.GenerateScriptForGraphs: a sibling .cs means the graph is compiled manually.</summary>
+		static bool IsGeneratedBySystemCompiler(UnityEngine.Object graph) {
+			var assetPath = AssetDatabase.GetAssetPath(graph);
+			if(string.IsNullOrEmpty(assetPath)) {
+				return true;
+			}
+			return File.Exists(assetPath.RemoveLast(6).Add("cs")) == false;
+		}
+
+		static Dictionary<string, string> BuildScriptGraphMap(CG.GeneratedData[] scripts) {
+			var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+			foreach(var script in scripts) {
+				var graphPath = AssetDatabase.GetAssetPath(script.graphOwner);
+				if(string.IsNullOrEmpty(graphPath)) {
+					continue;
+				}
+				map[NormalizePath(GetTempScriptPath(script))] = graphPath;
+			}
+			return map;
+		}
+
+		// Must match the folder and file naming in GenerationUtility.GenerateScriptForGraphs.
+		static string GetTempScriptPath(CG.GeneratedData script) {
+			var dir = "TempScript" + Path.DirectorySeparatorChar + "ECS_System";
+			if(string.IsNullOrWhiteSpace(script.Namespace) == false) {
+				return Path.GetFullPath(dir + Path.DirectorySeparatorChar + script.Namespace + Path.DirectorySeparatorChar + script.fileName + ".cs");
+			}
+			return Path.GetFullPath(dir + Path.DirectorySeparatorChar + script.fileName + ".cs");
+		}
+
+		static string NormalizePath(string path) {
+			try {
+				return Path.GetFullPath(path).Replace('\\', '/');
+			}
+			catch {
+				return path.Replace('\\', '/');
+			}
+		}
+
+		static ECSCompileMessage CreateMessage(Dictionary<string, string> scriptGraphMap, string file, int line, int column, bool isWarning, string code, string text) {
+			string fullPath = string.IsNullOrEmpty(file) ? string.Empty : NormalizePath(file);
+			string graphAssetPath = string.Empty;
+			if(scriptGraphMap != null && !string.IsNullOrEmpty(fullPath)) {
+				scriptGraphMap.TryGetValue(fullPath, out graphAssetPath);
+			}
+			return new ECSCompileMessage() {
+				scriptPath = fullPath,
+				graphAssetPath = graphAssetPath ?? string.Empty,
+				line = line,
+				column = column,
+				isWarning = isWarning,
+				code = code ?? string.Empty,
+				text = CleanErrorText(text),
+			};
+		}
+
+		// CodeCompiler appends " | source script: ..." to each message. Keep the message only.
+		static string CleanErrorText(string text) {
+			if(string.IsNullOrEmpty(text)) {
+				return string.Empty;
+			}
+			int index = text.IndexOf(" | source script: ", StringComparison.Ordinal);
+			if(index >= 0) {
+				text = text.Substring(0, index);
+			}
+			return text.Trim();
+		}
+
+		static void LogCompileResult(bool success, string failureReason, List<ECSCompileMessage> messages) {
+			int errorCount = 0;
+			int warningCount = 0;
+			if(messages != null) {
+				foreach(var m in messages) {
+					if(m == null) continue;
+					if(m.isWarning) {
+						warningCount++;
+						Debug.LogWarning(m.ToDisplayString());
+					}
+					else {
+						errorCount++;
+						Debug.LogError(m.ToDisplayString());
+					}
+				}
+			}
+			if(success) {
+				Debug.Log($"ECS compile: {m_compileSystemCount} system(s) in {m_compileWatch.ElapsedMilliseconds} ms. Warnings: {warningCount}. Compiled to: {OutputPath}");
+			}
+			else {
+				Debug.LogError($"ECS compile failed ({errorCount} error(s), {warningCount} warning(s)): {failureReason}");
+			}
+		}
+
+		/// <summary>
+		/// Open the graph node that produced a compile message. Falls back to the graph asset,
+		/// then to the generated .cs at the reported line.
+		/// </summary>
+		public static bool OpenMessage(ECSCompileMessage message) {
+			if(message == null) {
+				return false;
+			}
+			if(!string.IsNullOrEmpty(message.scriptPath)) {
+				var normalized = NormalizePath(message.scriptPath);
+				foreach(var info in uNodeEditor.SavedData.scriptInformations) {
+					if(info == null || string.IsNullOrEmpty(info.path)) {
+						continue;
+					}
+					if(string.Equals(NormalizePath(info.path), normalized, StringComparison.OrdinalIgnoreCase) == false) {
+						continue;
+					}
+					if(message.line > 0) {
+						int line = message.line - 1;
+						int column = message.column > 0 ? message.column - 1 : -1;
+						var element = uNodeEditor.GetElementFromScript(info, line, column);
+						if(element != null) {
+							uNodeEditor.Highlight(element);
+							uNodeEditor.window?.ChangeEditorSelection(element);
+							return true;
+						}
+					}
+				}
+			}
+			if(!string.IsNullOrEmpty(message.graphAssetPath)) {
+				var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(message.graphAssetPath);
+				if(asset is IGraph graph) {
+					uNodeEditor.Open(graph);
+					return true;
+				}
+			}
+			if(!string.IsNullOrEmpty(message.scriptPath) && File.Exists(message.scriptPath)) {
+				UnityEditorInternal.InternalEditorUtility.OpenFileAtLineExternal(message.scriptPath, Math.Max(1, message.line));
+				return true;
+			}
+			return false;
 		}
 
 		public static void CompileScripts(string[] scriptPaths, Action<bool> callback = null) {
+			CompileScripts(scriptPaths, scriptPaths != null ? scriptPaths.Length : 0, null, callback);
+		}
+
+		static void CompileScripts(string[] scriptPaths, int systemCount, Dictionary<string, string> scriptGraphMap, Action<bool> callback) {
+			if(scriptPaths == null || scriptPaths.Length == 0) {
+				Debug.LogWarning("No ECS scripts to compile.");
+				return;
+			}
+			if(!BeginCompile(systemCount)) {
+				return;
+			}
+			int compileID = m_compileID;
 			if(useAssemblyBuilder) {
 				if(File.Exists(OutputPath + m_fileIndex + ".dll")) {
 					try {
@@ -106,38 +342,28 @@ namespace MaxyGames.UNode.Editors {
 					builder.additionalReferences = RoslynUtility.AssemblyCSharp.allReferences.Append(RoslynUtility.AssemblyCSharp.outputPath).ToArray();
 				}
 
-				builder.buildFinished += (path, result) => {
+				builder.buildFinished += (builtPath, result) => {
+					var messages = new List<ECSCompileMessage>();
 					bool valid = true;
 					foreach(var msg in result) {
+						bool isWarning = msg.type == CompilerMessageType.Warning;
 						if(msg.type == CompilerMessageType.Error) {
-							Debug.LogError($"{msg.type}: {msg.message}");
 							valid = false;
 						}
-						else if(msg.type == CompilerMessageType.Warning) {
-							Debug.LogWarning($"{msg.type}: {msg.message}");
-						}
-						else {
-							Debug.Log($"{msg.type}: {msg.message}");
-						}
+						// Leave the code empty here. Roslyn reports the code (errorNumber); AssemblyBuilder messages do not need it.
+						messages.Add(CreateMessage(scriptGraphMap, msg.file, msg.line, msg.column, isWarning, null, msg.message));
 					}
 					if(valid == false) {
-						Debug.LogError("Compile failed");
+						LogCompileResult(false, "Compile failed.", messages);
+						FinishCompile(compileID, false, messages, "Compile failed.", callback);
 						return;
 					}
-					//var rawAssembly = File.ReadAllBytes(path + ".dll");
-					//var rawPdb = File.ReadAllBytes(path + ".pdb");
-					RunILPP(path, out var rawAssembly, out var rawPdb);
-
+					RunILPP(builtPath, out var rawAssembly, out var rawPdb);
 					File.WriteAllBytes(OutputDllPath, rawAssembly);
 					File.WriteAllBytes(OutputPdbPath, rawPdb);
-
-					Debug.Log("Compiled to: " + OutputPath);
-
-					//if(Application.isPlaying)
+					LogCompileResult(true, null, messages);
 					HotReloadSystemManager.LoadCompiledAssembly();
-
-					callback?.Invoke(true);
-
+					FinishCompile(compileID, true, messages, null, callback);
 					if(Application.isPlaying) {
 						HotReloadSystemManager.UninjectSystems(false);
 						HotReloadSystemManager.InjectSystems(false);
@@ -147,8 +373,8 @@ namespace MaxyGames.UNode.Editors {
 				builder.buildStarted += path => Debug.Log($"Starting compile {scriptPaths.Length} scripts.\n" + string.Join('\n', scriptPaths.Select(p => "Path => " + p)));
 
 				if(!builder.Build()) {
-					Debug.LogError("Compile failed to start");
-					callback?.Invoke(false);
+					LogCompileResult(false, "Compile failed to start.", null);
+					FinishCompile(compileID, false, new List<ECSCompileMessage>(), "Compile failed to start.", callback);
 				}
 			}
 			else {
@@ -201,45 +427,62 @@ namespace MaxyGames.UNode.Editors {
 					stopwatch.Start();
 
 					RoslynCodeCompiler.Run(option, result => {
+						// This callback runs on a background thread. Only prepare plain data here.
+						progresFinish = true;
+						bool compilerSucceeded = result != null && result.Success;
+						bool success = compilerSucceeded;
+						string failureReason = success ? null : "Compile failed.";
+						var messages = new List<ECSCompileMessage>();
 						try {
-							progresFinish = true;
-							if(result.Success) {
+							if(result != null && result.Errors != null) {
+								foreach(var e in result.Errors) {
+									// result.Errors also lists hidden diagnostics such as CS8019 Unnecessary using directive
+									// with isWarning = false. Keep them only when the compile failed.
+									if(!e.isWarning && (compilerSucceeded || e.errorNumber == "CS8019")) {
+										continue;
+									}
+									messages.Add(CreateMessage(scriptGraphMap, e.fileName, e.errorLine, e.errorColumn, e.isWarning, e.errorNumber, e.errorText));
+								}
+							}
+							if(success) {
 								var dllPath = result.OutputPath;
 								var pdbPath = Path.ChangeExtension(dllPath, ".pdb");
 								if(File.Exists(dllPath) && File.Exists(pdbPath)) {
 									File.Copy(dllPath, OutputDllPath, true);
 									File.Copy(pdbPath, OutputPdbPath, true);
-
-									Debug.Log("Compile took: " + stopwatch.ElapsedMilliseconds + " ms" + $"\nCompiled to: {OutputPath}");
-
-									uNodeThreadUtility.Queue(() => {
-										//if(Application.isPlaying)
-										HotReloadSystemManager.LoadCompiledAssembly();
-
-										callback?.Invoke(true);
-
-										if(Application.isPlaying) {
-											HotReloadSystemManager.UninjectSystems(false);
-											HotReloadSystemManager.InjectSystems(false);
-										}
-									});
 								}
 								else {
-									throw null;
+									success = false;
+									failureReason = "Compiler output was not found.";
 								}
-							}
-							else {
-								Debug.LogError("Compile failed.\nError:" + string.Join("\n\n() => ", result.Errors.Select(e => e.message)));
-								callback?.Invoke(false);
 							}
 						}
 						catch(Exception ex) {
-							Debug.LogException(ex);
+							success = false;
+							failureReason = ex.Message;
 						}
+						stopwatch.Stop();
+						uNodeThreadUtility.Queue(() => {
+							if(compileID != m_compileID) {
+								// The watchdog already failed this run.
+								return;
+							}
+							LogCompileResult(success, failureReason, messages);
+							if(success) {
+								HotReloadSystemManager.LoadCompiledAssembly();
+							}
+							FinishCompile(compileID, success, messages, failureReason, callback);
+							if(success && Application.isPlaying) {
+								HotReloadSystemManager.UninjectSystems(false);
+								HotReloadSystemManager.InjectSystems(false);
+							}
+						});
 					});
 				}
 				else {
-					Debug.LogError($"No Assembly-CSharp in project, compilation will be terminated.");
+					var message = "No Assembly-CSharp in project, compilation will be terminated.";
+					LogCompileResult(false, message, null);
+					FinishCompile(compileID, false, new List<ECSCompileMessage>(), message, callback);
 				}
 			}
 		}
