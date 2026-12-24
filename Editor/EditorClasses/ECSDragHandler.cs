@@ -1,8 +1,10 @@
 using UnityEngine;
+using System;
 using System.Collections.Generic;
 using MaxyGames.UNode.Nodes;
 using UnityEngine.UIElements;
 using UnityEditor;
+using Unity.Entities;
 using System.Linq;
 using System.Reflection;
 using UnityEngine.Events;
@@ -57,6 +59,72 @@ namespace MaxyGames.UNode.Editors {
 				return d.draggedValue is BaseJobContainer && d.graphData.IsValidScope(NodeScope.ECSGraph);
 			}
 			return false;
+		}
+	}
+
+	class DragHandlerForECSComponent : DragHandlerMenu {
+		public override int order => int.MinValue;
+
+		static Type GetDraggedType(DragHandlerData data) {
+			if(data.draggedValue is Type type) {
+				return type;
+			}
+			if(data.draggedValue is MonoScript script) {
+				return script.GetClass();
+			}
+			return null;
+		}
+
+		static bool IsComponentType(Type type) {
+			return type != null && !type.IsAbstract && !type.IsGenericTypeDefinition &&
+				typeof(IComponentData).IsAssignableFrom(type);
+		}
+
+		static DropdownMenuItem CreateItem<T>(string name, DragHandlerDataForGraphElement d, Type componentType, Action<T> setup) where T : Node {
+			return new DropdownMenuAction(name, evt => {
+				NodeEditorUtility.AddNewNode<T>(d.graphData, name, d.mousePositionOnCanvas, n => {
+					setup(n);
+				});
+				d.graphEditor.Refresh();
+			}, DropdownMenuAction.AlwaysEnabled);
+		}
+
+		public override bool IsValid(DragHandlerData data) {
+			if(data is DragHandlerDataForGraphElement d) {
+				return IsComponentType(GetDraggedType(d)) && d.graphData.IsValidScope(NodeScope.ECSGraph);
+			}
+			return false;
+		}
+
+		public override IEnumerable<DropdownMenuItem> GetMenuItems(DragHandlerData data) {
+			if(!(data is DragHandlerDataForGraphElement d)) {
+				yield break;
+			}
+			var componentType = GetDraggedType(d);
+			if(!IsComponentType(componentType)) {
+				yield break;
+			}
+			yield return CreateItem<GetComponent>("Get Component", d, componentType, n => {
+				n.type = componentType;
+				n.Register();
+			});
+			if(componentType.IsValueType) {
+				yield return CreateItem<SetComponent>("Set Component", d, componentType, n => {
+					n.component.AssignToDefault(MemberData.CreateValueFromType(componentType));
+				});
+			}
+			yield return CreateItem<AddComponent>("Add Component", d, componentType, n => {
+				n.type = componentType;
+				n.Register();
+			});
+			yield return CreateItem<RemoveComponent>("Remove Component", d, componentType, n => {
+				n.type = componentType;
+				n.Register();
+			});
+			yield return CreateItem<HasComponent>("Has Component", d, componentType, n => {
+				n.type = componentType;
+				n.Register();
+			});
 		}
 	}
 }
