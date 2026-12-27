@@ -4,6 +4,7 @@ using System;
 using System.Reflection;
 using System.Collections.Generic;
 using System.Linq;
+using System.IO;
 using Object = UnityEngine.Object;
 using System.Collections;
 using Unity.Entities;
@@ -29,9 +30,35 @@ namespace MaxyGames.UNode.Editors {
 			return base.HandleCommand(command);
 		}
 
+		public override IEnumerable<ContextMenuItem> ContextMenuForGraph(Vector2 mousePosition) {
+			var graphObj = graph as UnityEngine.Object;
+			if(graphObj == null) yield break;
+			yield return new ContextMenuItem("Open Generated Script", evt => {
+				try {
+					var scriptData = GenerationUtility.GetGraphData(graphObj);
+					if(scriptData.isValid && !string.IsNullOrEmpty(scriptData.path) && File.Exists(scriptData.path)) {
+						UnityEditorInternal.InternalEditorUtility.OpenFileAtLineExternal(scriptData.path, 1);
+					}
+					else {
+						Debug.LogWarning("No generated script found for this graph yet. Compile the ECS graphs first.");
+					}
+				}
+				catch(Exception ex) {
+					Debug.LogException(ex);
+				}
+			}, 0);
+			yield return new ContextMenuItem("Copy Full Type Name", evt => {
+				EditorGUIUtility.systemCopyBuffer = uNodeEditorUtility.GetFullScriptName(graph);
+			}, 0);
+			yield return new ContextMenuItem("Recompile This Graph", evt => {
+				SystemCompiler.GenerateAndCompileGraph(graphObj);
+			}, 0);
+		}
+
 		private void Compile() {
 			SystemCompiler.GenerateAndCompileGraphs();
 		}
+
 	}
 
 	class ECSValueAssignator : DefaultValueAssignator {

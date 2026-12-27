@@ -30,13 +30,10 @@ namespace MaxyGames.UNode.Editors {
 
 		static ECSGraphEditor() {
 			typeFilter.ValidateType = (type) => {
-				if(type.HasImplementInterface(typeof(Unity.Entities.IComponentData))) {
-					return true;
-				}
-				if(type.HasImplementInterface(typeof(Unity.Entities.ISharedComponentData))) {
-					return true;
-				}
-				return false;
+				return typeof(Unity.Entities.IComponentData).IsAssignableFrom(type)
+					|| typeof(Unity.Entities.IBufferElementData).IsAssignableFrom(type)
+					|| typeof(Unity.Entities.ISharedComponentData).IsAssignableFrom(type)
+					|| typeof(Unity.Entities.IEnableableComponent).IsAssignableFrom(type);
 			};
 		}
 
@@ -62,10 +59,16 @@ namespace MaxyGames.UNode.Editors {
 				}
 			}
 			if(popupIndex == 0) {
-				//TODO: make inheritance support for ECS graph
-				//uNodeGUIUtility.DrawTypeDrawer(uNodeGUIUtility.GetRect(), asset.inheritType, new GUIContent("Inherit From"), (type) => {
-				//	asset.inheritType = type;
-				//}, inheritFilter, asset);
+				// Allow choosing a custom base class that derives from SystemBase.
+				var inheritRect = EditorGUILayout.GetControlRect();
+				uNodeGUIUtility.EditType(inheritRect, asset.inheritType, new GUIContent("Inherit From"), type => {
+					if(type == null || !typeof(SystemBase).IsAssignableFrom(type)) {
+						type = typeof(SystemBase);
+					}
+					asset.inheritType = type;
+					uNodeEditorUtility.MarkDirty(asset);
+					uNodeGUIUtility.GUIChanged(asset, UIChangeType.Average);
+				}, inheritFilter, asset);
 			}
 			else {
 				uNodeGUIUtility.ShowField(nameof(asset.burstCompile), asset, asset);
@@ -136,7 +139,9 @@ namespace MaxyGames.UNode.Editors {
 						});
 
 					position.y += EditorGUIUtility.singleLineHeight + 1;
-					var kind = (SystemOrderKind)EditorGUI.EnumPopup(position, "Kind", value.kind);
+					var kindRect = position;
+					kindRect.width -= 44;
+					var kind = (SystemOrderKind)EditorGUI.EnumPopup(kindRect, "Kind", value.kind);
 					if(kind != value.kind) {
 						value.kind = kind;
 						if(kind == SystemOrderKind.UpdateInGroup) {
@@ -144,6 +149,26 @@ namespace MaxyGames.UNode.Editors {
 						}
 						uNodeEditorUtility.MarkDirty(asset);
 					}
+					var upRect = new Rect(position.x + position.width - 42, position.y, 20, EditorGUIUtility.singleLineHeight);
+					EditorGUI.BeginDisabledGroup(index <= 0);
+					if(GUI.Button(upRect, "\u25B2")) {
+						var item = asset.systemOrder[index];
+						asset.systemOrder[index] = asset.systemOrder[index - 1];
+						asset.systemOrder[index - 1] = item;
+						uNodeEditorUtility.MarkDirty(asset);
+						GUI.changed = true;
+					}
+					EditorGUI.EndDisabledGroup();
+					var downRect = new Rect(position.x + position.width - 20, position.y, 20, EditorGUIUtility.singleLineHeight);
+					EditorGUI.BeginDisabledGroup(index >= asset.systemOrder.Count - 1);
+					if(GUI.Button(downRect, "\u25BC")) {
+						var item = asset.systemOrder[index];
+						asset.systemOrder[index] = asset.systemOrder[index + 1];
+						asset.systemOrder[index + 1] = item;
+						uNodeEditorUtility.MarkDirty(asset);
+						GUI.changed = true;
+					}
+					EditorGUI.EndDisabledGroup();
 				},
 				add: position => {
 					asset.systemOrder.Add(new SystemOrderData() { type = typeof(InitializationSystemGroup), kind = SystemOrderKind.UpdateInGroup });
@@ -169,7 +194,7 @@ namespace MaxyGames.UNode.Editors {
 			uNodeGUIUtility.EditValueLayouted(nameof(asset.GraphData.graphLayout), asset.GraphData, val => {
 				asset.GraphData.graphLayout = (GraphLayout)val;
 				UGraphView.ClearCache(asset);
-				uNodeEditor.window?.Refresh(true);
+				uNodeEditor.RefreshEditorsFor(asset);
 			});
 
 			if(isInspector) {

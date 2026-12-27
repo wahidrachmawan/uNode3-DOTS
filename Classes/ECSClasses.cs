@@ -90,21 +90,22 @@ namespace MaxyGames.UNode {
 		///// End of Presentation group
 		///// </summary>
 		//EndPresentation,
-		//TODO: add support for custom entity command buffer
-		///// <summary>
-		///// A custom entity command buffer
-		///// </summary>
-		//Custom,
+		/// <summary>
+		/// A custom entity command buffer singleton type.
+		/// </summary>
+		Custom,
 	}
 
 	[Serializable]
 	public struct DefaultCommandBufferData {
 		public DefaultCommandBufferType kind;
-		//[Filter(typeof(EntityCommandBufferSystem))]
-		//public SerializedType type;
+		[Filter(typeof(IECBSingleton), DisplayAbstractType = false, DisplayReferenceType = false, DisplayInterfaceType = false)]
+		public SerializedType type;
 
 		public Type GetEntityCommandBufferSingletonType(ECSGraph graph) {
 			switch(kind) {
+				case DefaultCommandBufferType.Custom:
+					return type?.type ?? typeof(BeginSimulationEntityCommandBufferSystem.Singleton);
 				case DefaultCommandBufferType.Default: {
 					if(graph != null && graph.defaultCommandBuffer.kind != DefaultCommandBufferType.Default) {
 						return graph.defaultCommandBuffer.GetEntityCommandBufferSingletonType(null);
@@ -123,10 +124,10 @@ namespace MaxyGames.UNode {
 					return typeof(BeginFixedStepSimulationEntityCommandBufferSystem.Singleton);
 				case DefaultCommandBufferType.EndFixedStepSimulation:
 					return typeof(EndFixedStepSimulationEntityCommandBufferSystem.Singleton);
-				case DefaultCommandBufferType.BeginPresentation:
+								case DefaultCommandBufferType.BeginPresentation:
 					return typeof(BeginPresentationEntityCommandBufferSystem.Singleton);
-					//case DefaultCommandBufferType.EndPresentation:
-					//	return typeof(EndPresentationEntityCommandBufferSystem.Singleton);
+				//case DefaultCommandBufferType.EndPresentation:
+				//	return typeof(EndPresentationEntityCommandBufferSystem.Singleton);
 			}
 			return typeof(EntityCommandBuffer);
 		}

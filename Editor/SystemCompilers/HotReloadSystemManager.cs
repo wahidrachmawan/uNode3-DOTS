@@ -13,6 +13,8 @@ namespace MaxyGames.UNode.Editors {
 	[InitializeOnLoad]
 	public static class HotReloadSystemManager {
 		public static List<string> ActiveSystemNames = new();
+		/// <summary>System types in the same order as <see cref="ActiveSystemNames"/>.</summary>
+		public static List<Type> ActiveSystemTypes = new();
 
 		static HotReloadSystemManager() {
 			EditorApplication.playModeStateChanged += state => {
@@ -24,6 +26,9 @@ namespace MaxyGames.UNode.Editors {
 					//World.DisposeAllWorlds();
 				}
 			};
+								AssemblyReloadEvents.afterAssemblyReload += () => InitializeBridge();
+			InitializeBridge();
+
 		}
 
 		struct SystemData {
@@ -131,6 +136,56 @@ namespace MaxyGames.UNode.Editors {
 			Debug.Log("Loaded system assembly: " + loadedAssembly.FullName);
 		}
 
+		public static void InitializeBridge() {
+			try {
+				uNodeEditor.IsEcsGraph = obj => obj is IDOTSGraph;
+				uNodeEditor.GetEcsCompileStatusText = () => {
+					var state = SystemCompiler.state;
+					var result = SystemCompiler.lastResult;
+					if(state == ECSSystemCompileState.Compiling) {
+						return "ECS: Compiling...";
+					}
+					if(result == null) {
+						return "ECS: Idle (no compile yet)";
+					}
+					if(result.skipped) {
+						return $"ECS: Up to date ({result.systemCount} graph(s))";
+					}
+					if(result.success) {
+						string warnings = result.warningCount > 0 ? $" ({result.warningCount} warning(s))" : string.Empty;
+						return $"ECS: {result.systemCount} system(s) in {result.durationSeconds:0.00}s{warnings}";
+					}
+					string warningPart = result.warningCount > 0 ? $", {result.warningCount} warning(s)" : string.Empty;
+					return $"ECS: {result.errorCount} error(s){warningPart}";
+				};
+				uNodeEditor.OnEcsStatusClicked = () => {
+					try {
+						var result = SystemCompiler.lastResult;
+						if(result != null && result.errorCount > 0) {
+							var first = result.messages.FirstOrDefault(m => m != null && !m.isWarning);
+							if(first != null && SystemCompiler.OpenMessage(first)) {
+								return;
+							}
+						}
+					}
+					catch { }
+					SystemHotReloadWindow.Open();
+				};
+				SystemCompiler.onCompileFinished -= OnEcsCompileFinished;
+				SystemCompiler.onCompileFinished += OnEcsCompileFinished;
+			}
+			catch {
+			}
+		}
+
+		static void OnEcsCompileFinished(ECSCompileResult result) {
+			try {
+				uNodeEditor.NotifyEcsCompileStatusChanged();
+			}
+			catch {
+			}
+		}
+
 		[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
 		static void FirstInitializeOnPlay() {
 			if(loadedAssembly == null) {
@@ -149,6 +204,7 @@ namespace MaxyGames.UNode.Editors {
 		static void InitializeOnPlay() {
 			allActiveSystems.Clear();
 			ActiveSystemNames.Clear();
+			ActiveSystemTypes.Clear();
 
 			//TypeManager.Shutdown();
 			//TypeManager.Initialize();
@@ -188,6 +244,7 @@ namespace MaxyGames.UNode.Editors {
 			}
 			//var simulationGroup = world.GetOrCreateSystemManaged<SimulationSystemGroup>();
 			ActiveSystemNames.Clear();
+			ActiveSystemTypes.Clear();
 
 			var list = StaticListPool<Type>.Allocate();
 
@@ -206,6 +263,7 @@ namespace MaxyGames.UNode.Editors {
 						});
 
 						ActiveSystemNames.Add(type.FullName + " (ISystem)");
+						ActiveSystemTypes.Add(type);
 						list.Add(type);
 						//Debug.Log($"Injected ISystem: {type.FullName}");
 					}
@@ -221,6 +279,7 @@ namespace MaxyGames.UNode.Editors {
 						});
 
 						ActiveSystemNames.Add(type.FullName + " (SystemBase)");
+						ActiveSystemTypes.Add(type);
 						list.Add(type);
 						//Debug.Log($"Injected SystemBase: {type.FullName}");
 					}
@@ -292,6 +351,7 @@ namespace MaxyGames.UNode.Editors {
 			// Clear the list of active systems after uninjecting them.
 			allActiveSystems.Clear();
 			ActiveSystemNames.Clear();
+			ActiveSystemTypes.Clear();
 
 			//Sort the groups after removing systems to make sure the update order is correct.
 			initializationGroup?.SortSystems();
