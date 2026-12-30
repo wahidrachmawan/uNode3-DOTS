@@ -1,3 +1,4 @@
+#if UNODE_DEV
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -145,3 +146,4 @@ namespace MaxyGames.UNode.Editors {
 		}
 	}
 }
+#endif

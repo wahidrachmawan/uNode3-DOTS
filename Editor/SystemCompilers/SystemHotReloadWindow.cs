@@ -96,6 +96,7 @@ namespace MaxyGames.UNode.Editors {
 
 
 
+#if UNODE_DEV
 		[MenuItem("Tools/uNode ECS/Run Self-Test", false, 30)]
 
 		static void RunSelfTest() {
@@ -103,6 +104,7 @@ namespace MaxyGames.UNode.Editors {
 			ECSGraphSelfTest.Run();
 
 		}
+#endif
 
 
 
